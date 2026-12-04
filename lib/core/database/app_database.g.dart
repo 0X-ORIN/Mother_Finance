@@ -930,9 +930,9 @@ class $TransactionsTable extends Transactions
   late final GeneratedColumn<int> accountId = GeneratedColumn<int>(
     'account_id',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.int,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
     defaultConstraints: GeneratedColumn.constraintIsAlways(
       'REFERENCES financial_accounts (id)',
     ),
@@ -1062,8 +1062,6 @@ class $TransactionsTable extends Transactions
         _accountIdMeta,
         accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
       );
-    } else if (isInserting) {
-      context.missing(_accountIdMeta);
     }
     if (data.containsKey('due_date')) {
       context.handle(
@@ -1148,7 +1146,7 @@ class $TransactionsTable extends Transactions
       accountId: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}account_id'],
-      )!,
+      ),
       dueDate: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}due_date'],
@@ -1201,7 +1199,7 @@ class FinancialTransaction extends DataClass
   final Scope scope;
   final PaymentMethod? paymentMethod;
   final int? categoryId;
-  final int accountId;
+  final int? accountId;
   final DateTime? dueDate;
   final DateTime? settledAt;
   final String? transferGroupId;
@@ -1216,7 +1214,7 @@ class FinancialTransaction extends DataClass
     required this.scope,
     this.paymentMethod,
     this.categoryId,
-    required this.accountId,
+    this.accountId,
     this.dueDate,
     this.settledAt,
     this.transferGroupId,
@@ -1248,7 +1246,9 @@ class FinancialTransaction extends DataClass
     if (!nullToAbsent || categoryId != null) {
       map['category_id'] = Variable<int>(categoryId);
     }
-    map['account_id'] = Variable<int>(accountId);
+    if (!nullToAbsent || accountId != null) {
+      map['account_id'] = Variable<int>(accountId);
+    }
     if (!nullToAbsent || dueDate != null) {
       map['due_date'] = Variable<DateTime>(dueDate);
     }
@@ -1277,7 +1277,9 @@ class FinancialTransaction extends DataClass
       categoryId: categoryId == null && nullToAbsent
           ? const Value.absent()
           : Value(categoryId),
-      accountId: Value(accountId),
+      accountId: accountId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(accountId),
       dueDate: dueDate == null && nullToAbsent
           ? const Value.absent()
           : Value(dueDate),
@@ -1312,7 +1314,7 @@ class FinancialTransaction extends DataClass
         serializer.fromJson<String?>(json['paymentMethod']),
       ),
       categoryId: serializer.fromJson<int?>(json['categoryId']),
-      accountId: serializer.fromJson<int>(json['accountId']),
+      accountId: serializer.fromJson<int?>(json['accountId']),
       dueDate: serializer.fromJson<DateTime?>(json['dueDate']),
       settledAt: serializer.fromJson<DateTime?>(json['settledAt']),
       transferGroupId: serializer.fromJson<String?>(json['transferGroupId']),
@@ -1338,7 +1340,7 @@ class FinancialTransaction extends DataClass
         $TransactionsTable.$converterpaymentMethodn.toJson(paymentMethod),
       ),
       'categoryId': serializer.toJson<int?>(categoryId),
-      'accountId': serializer.toJson<int>(accountId),
+      'accountId': serializer.toJson<int?>(accountId),
       'dueDate': serializer.toJson<DateTime?>(dueDate),
       'settledAt': serializer.toJson<DateTime?>(settledAt),
       'transferGroupId': serializer.toJson<String?>(transferGroupId),
@@ -1356,7 +1358,7 @@ class FinancialTransaction extends DataClass
     Scope? scope,
     Value<PaymentMethod?> paymentMethod = const Value.absent(),
     Value<int?> categoryId = const Value.absent(),
-    int? accountId,
+    Value<int?> accountId = const Value.absent(),
     Value<DateTime?> dueDate = const Value.absent(),
     Value<DateTime?> settledAt = const Value.absent(),
     Value<String?> transferGroupId = const Value.absent(),
@@ -1373,7 +1375,7 @@ class FinancialTransaction extends DataClass
         ? paymentMethod.value
         : this.paymentMethod,
     categoryId: categoryId.present ? categoryId.value : this.categoryId,
-    accountId: accountId ?? this.accountId,
+    accountId: accountId.present ? accountId.value : this.accountId,
     dueDate: dueDate.present ? dueDate.value : this.dueDate,
     settledAt: settledAt.present ? settledAt.value : this.settledAt,
     transferGroupId: transferGroupId.present
@@ -1476,7 +1478,7 @@ class TransactionsCompanion extends UpdateCompanion<FinancialTransaction> {
   final Value<Scope> scope;
   final Value<PaymentMethod?> paymentMethod;
   final Value<int?> categoryId;
-  final Value<int> accountId;
+  final Value<int?> accountId;
   final Value<DateTime?> dueDate;
   final Value<DateTime?> settledAt;
   final Value<String?> transferGroupId;
@@ -1507,7 +1509,7 @@ class TransactionsCompanion extends UpdateCompanion<FinancialTransaction> {
     required Scope scope,
     this.paymentMethod = const Value.absent(),
     this.categoryId = const Value.absent(),
-    required int accountId,
+    this.accountId = const Value.absent(),
     this.dueDate = const Value.absent(),
     this.settledAt = const Value.absent(),
     this.transferGroupId = const Value.absent(),
@@ -1516,8 +1518,7 @@ class TransactionsCompanion extends UpdateCompanion<FinancialTransaction> {
   }) : description = Value(description),
        amount = Value(amount),
        type = Value(type),
-       scope = Value(scope),
-       accountId = Value(accountId);
+       scope = Value(scope);
   static Insertable<FinancialTransaction> custom({
     Expression<int>? id,
     Expression<String>? description,
@@ -1561,7 +1562,7 @@ class TransactionsCompanion extends UpdateCompanion<FinancialTransaction> {
     Value<Scope>? scope,
     Value<PaymentMethod?>? paymentMethod,
     Value<int?>? categoryId,
-    Value<int>? accountId,
+    Value<int?>? accountId,
     Value<DateTime?>? dueDate,
     Value<DateTime?>? settledAt,
     Value<String?>? transferGroupId,
@@ -2339,7 +2340,7 @@ typedef $$TransactionsTableCreateCompanionBuilder =
       required Scope scope,
       Value<PaymentMethod?> paymentMethod,
       Value<int?> categoryId,
-      required int accountId,
+      Value<int?> accountId,
       Value<DateTime?> dueDate,
       Value<DateTime?> settledAt,
       Value<String?> transferGroupId,
@@ -2356,7 +2357,7 @@ typedef $$TransactionsTableUpdateCompanionBuilder =
       Value<Scope> scope,
       Value<PaymentMethod?> paymentMethod,
       Value<int?> categoryId,
-      Value<int> accountId,
+      Value<int?> accountId,
       Value<DateTime?> dueDate,
       Value<DateTime?> settledAt,
       Value<String?> transferGroupId,
@@ -2394,9 +2395,9 @@ final class $$TransactionsTableReferences
       .financialAccounts
       .createAlias('transactions__account_id__financial_accounts__id');
 
-  $$FinancialAccountsTableProcessedTableManager get accountId {
-    final $_column = $_itemColumn<int>('account_id')!;
-
+  $$FinancialAccountsTableProcessedTableManager? get accountId {
+    final $_column = $_itemColumn<int>('account_id');
+    if ($_column == null) return null;
     final manager = $$FinancialAccountsTableTableManager(
       $_db,
       $_db.financialAccounts,
@@ -2780,7 +2781,7 @@ class $$TransactionsTableTableManager
                 Value<Scope> scope = const Value.absent(),
                 Value<PaymentMethod?> paymentMethod = const Value.absent(),
                 Value<int?> categoryId = const Value.absent(),
-                Value<int> accountId = const Value.absent(),
+                Value<int?> accountId = const Value.absent(),
                 Value<DateTime?> dueDate = const Value.absent(),
                 Value<DateTime?> settledAt = const Value.absent(),
                 Value<String?> transferGroupId = const Value.absent(),
@@ -2812,7 +2813,7 @@ class $$TransactionsTableTableManager
                 required Scope scope,
                 Value<PaymentMethod?> paymentMethod = const Value.absent(),
                 Value<int?> categoryId = const Value.absent(),
-                required int accountId,
+                Value<int?> accountId = const Value.absent(),
                 Value<DateTime?> dueDate = const Value.absent(),
                 Value<DateTime?> settledAt = const Value.absent(),
                 Value<String?> transferGroupId = const Value.absent(),

@@ -23,7 +23,7 @@ class AccountsScreen extends StatelessWidget {
 	Widget build(BuildContext context) {
 		return Scaffold(
 				appBar: AppBar(
-				title: const Text('Contas'),
+				title: const Text('Contas e Carteiras'),
 				actions: [
 					IconButton(
 						icon: const Icon(Icons.inventory_2_outlined),

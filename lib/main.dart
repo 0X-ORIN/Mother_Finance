@@ -6,10 +6,12 @@ import 'modules/accounts/accounts_screen.dart';
 import 'modules/finance/repositories/transactions_repository.dart';
 import 'modules/finance/screens/transactions_screen.dart';
 import 'modules/finance/screens/dashboard_screen.dart';
+import 'modules/categories/categories_repository.dart';
 
 final database = AppDatabase();
 final accountsRepository = AccountsRepository(database);
 final transactionsRepository = TransactionsRepository(database);
+final categoriesRepository = CategoriesRepository(database);
 
 void main() {
 	runApp(const MyApp());
@@ -57,6 +59,7 @@ class _HomeShellState extends State<HomeShell> {
 					TransactionsScreen(
 						repository: transactionsRepository,
 						accountsRepository: accountsRepository,
+            categoriesRepository: categoriesRepository,
 					),
 				],
 			),

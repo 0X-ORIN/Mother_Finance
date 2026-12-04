@@ -1,5 +1,12 @@
 import '../../../core/database/app_database.dart';
 import '../../../core/database/tables.dart';
+import '../../../shared/utilities/dates.dart';
+import '../../../shared/utilities/month.dart';
+
+DateTime referenceDate(FinancialTransaction t) {
+	if (t.status == 'settled') return t.settledAt ?? t.createdAt;
+	return t.dueDate ?? t.createdAt;
+}
 
 class DashboardSummary {
 	const DashboardSummary({
@@ -8,6 +15,8 @@ class DashboardSummary {
 		required this.paid,
 		required this.toReceive,
 		required this.toPay,
+		required this.overdue,
+		required this.dueSoon,
 		required this.balanceByAccount,
 	});
 
@@ -16,28 +25,39 @@ class DashboardSummary {
 	final int paid;
 	final int toReceive;
 	final int toPay;
+	final int overdue;
+	final int dueSoon;
 	final Map<int, int> balanceByAccount;
+
+	int get monthResult => received - paid;
 }
 
 DashboardSummary calculateSummary(
 	List<FinancialAccount> accounts,
-	List<FinancialTransaction> transactions,
-) {
+	List<FinancialTransaction> transactions, {
+	DateTime? today,
+	DateTime? month,
+}) {
+	final now = today ?? DateTime.now();
 	final balances = {for (final a in accounts) a.id: a.initialBalance};
 	var received = 0;
 	var paid = 0;
 	var toReceive = 0;
 	var toPay = 0;
+	var overdue = 0;
+	var dueSoon = 0;
 
 	for (final t in transactions) {
 		final isIncome = t.type == TransactionType.income;
 		final isTransfer = t.transferGroupId != null;
+		final inMonth = month == null || isSameMonth(referenceDate(t), month);
 
 		if (t.status == 'settled') {
-			if (balances.containsKey(t.accountId)) {
-				balances[t.accountId] = balances[t.accountId]! + (isIncome ? t.amount : -t.amount);
+			final accountId = t.accountId;
+			if (accountId != null && balances.containsKey(accountId)) {
+				balances[accountId] = balances[accountId]! + (isIncome ? t.amount : -t.amount);
 			}
-			if (!isTransfer) {
+			if (!isTransfer && inMonth) {
 				if (isIncome) {
 					received += t.amount;
 				} else {
@@ -45,10 +65,21 @@ DashboardSummary calculateSummary(
 				}
 			}
 		} else if (t.status == 'pending' && !isTransfer) {
-			if (isIncome) {
-				toReceive += t.amount;
-			} else {
-				toPay += t.amount;
+			if (inMonth) {
+				if (isIncome) {
+					toReceive += t.amount;
+				} else {
+					toPay += t.amount;
+				}
+			}
+			final due = t.dueDate;
+			if (!isIncome && due != null) {
+				final days = daysUntil(due, from: now);
+				if (days < 0) {
+					overdue += t.amount;
+				} else if (days <= 7) {
+					dueSoon += t.amount;
+				}
 			}
 		}
 	}
@@ -59,6 +90,8 @@ DashboardSummary calculateSummary(
 		paid: paid,
 		toReceive: toReceive,
 		toPay: toPay,
+		overdue: overdue,
+		dueSoon: dueSoon,
 		balanceByAccount: balances,
 	);
 }

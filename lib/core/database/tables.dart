@@ -39,7 +39,7 @@ class Transactions extends Table {
 	TextColumn get scope => textEnum<Scope>()();
 	TextColumn get paymentMethod => textEnum<PaymentMethod>().nullable()();
 	IntColumn get categoryId => integer().nullable().references(Categories, #id)();
-	IntColumn get accountId => integer().references(FinancialAccounts, #id)();
+  IntColumn get accountId => integer().nullable().references(FinancialAccounts, #id)();
 	DateTimeColumn get dueDate => dateTime().nullable()();
 	DateTimeColumn get settledAt => dateTime().nullable()();
 	TextColumn get transferGroupId => text().nullable()();
