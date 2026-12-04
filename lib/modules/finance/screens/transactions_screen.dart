@@ -16,6 +16,8 @@ import '../../categories/categories_repository.dart';
 import '../../categories/categories_screen.dart';
 import '../repositories/transactions_repository.dart';
 import '../services/balance_service.dart';
+import '../../../shared/utilities/scope_filter.dart';
+import '../../../shared/widgets/scope_selector.dart';
 
 enum _Filter { all, pending, overdue, settled }
 
@@ -106,31 +108,35 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 					),
 				],
 			),
-			body: ValueListenableBuilder<DateTime>(
-				valueListenable: selectedMonth,
-				builder: (context, month, _) => Column(
-					children: [
-						MonthSelector(month: month, onChanged: (m) => selectedMonth.value = m),
-						Align(
-							alignment: Alignment.centerLeft,
-							child: Padding(
-								padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-								child: Wrap(
-									spacing: 8,
-									children: [
-										for (final f in _Filter.values)
-											ChoiceChip(
-												label: Text(_filterLabel(f)),
-												selected: _filter == f,
-												onSelected: (_) => setState(() => _filter = f),
-											),
-									],
+			body: ListenableBuilder(
+				listenable: Listenable.merge([selectedMonth, selectedScope]),
+				builder: (context, _) {
+					final month = selectedMonth.value;
+					return Column(
+						children: [
+							MonthSelector(month: month, onChanged: (m) => selectedMonth.value = m),
+							const ScopeSelector(),
+							Align(
+								alignment: Alignment.centerLeft,
+								child: Padding(
+									padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+									child: Wrap(
+										spacing: 8,
+										children: [
+											for (final f in _Filter.values)
+												ChoiceChip(
+													label: Text(_filterLabel(f)),
+													selected: _filter == f,
+													onSelected: (_) => setState(() => _filter = f),
+												),
+										],
+									),
 								),
 							),
-						),
-						Expanded(child: _buildList(month)),
-					],
-				),
+							Expanded(child: _buildList(month, selectedScope.value)),
+						],
+					);
+				},
 			),
 			floatingActionButton: FloatingActionButton(
 				onPressed: () => _showFormDialog(context),
@@ -139,7 +145,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 		);
 	}
 
-	Widget _buildList(DateTime month) {
+	Widget _buildList(DateTime month, Scope? scope) {
 		return StreamBuilder<List<FinancialAccount>>(
 			stream: accountsRepository.watchAll(),
 			builder: (context, accountsSnapshot) {
@@ -150,6 +156,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 					stream: repository.watchAll(),
 					builder: (context, snapshot) {
 						final visible = (snapshot.data ?? <FinancialTransaction>[]).where((t) {
+							if (t.transferGroupId == null && scope != null && t.scope != scope) return false;
 							if (_filter == _Filter.overdue) return _isOverdue(t);
 							if (!isSameMonth(referenceDate(t), month)) return false;
 							return switch (_filter) {

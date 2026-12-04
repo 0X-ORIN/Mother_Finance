@@ -37,6 +37,7 @@ DashboardSummary calculateSummary(
 	List<FinancialTransaction> transactions, {
 	DateTime? today,
 	DateTime? month,
+	Scope? scope,
 }) {
 	final now = today ?? DateTime.now();
 	final balances = {for (final a in accounts) a.id: a.initialBalance};
@@ -51,20 +52,21 @@ DashboardSummary calculateSummary(
 		final isIncome = t.type == TransactionType.income;
 		final isTransfer = t.transferGroupId != null;
 		final inMonth = month == null || isSameMonth(referenceDate(t), month);
+		final inScope = scope == null || t.scope == scope;
 
 		if (t.status == 'settled') {
 			final accountId = t.accountId;
 			if (accountId != null && balances.containsKey(accountId)) {
 				balances[accountId] = balances[accountId]! + (isIncome ? t.amount : -t.amount);
 			}
-			if (!isTransfer && inMonth) {
+			if (!isTransfer && inMonth && inScope) {
 				if (isIncome) {
 					received += t.amount;
 				} else {
 					paid += t.amount;
 				}
 			}
-		} else if (t.status == 'pending' && !isTransfer) {
+		} else if (t.status == 'pending' && !isTransfer && inScope) {
 			if (inMonth) {
 				if (isIncome) {
 					toReceive += t.amount;
