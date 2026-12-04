@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/database/tables.dart';
+import 'package:uuid/uuid.dart';
 
 class TransactionsRepository {
 	TransactionsRepository(this._db);
@@ -71,8 +72,60 @@ class TransactionsRepository {
 		);
 	}
 
-  Future<void> delete(int id) {
-		return (_db.delete(_db.transactions)..where((t) => t.id.equals(id))).go();
+  Future<void> cancel(int id) async {
+		final row = await (_db.select(_db.transactions)..where((t) => t.id.equals(id))).getSingle();
+		final groupId = row.transferGroupId;
+		await (_db.update(_db.transactions)
+					..where((t) => groupId == null ? t.id.equals(id) : t.transferGroupId.equals(groupId)))
+				.write(TransactionsCompanion(
+			status: const Value('canceled'),
+			updatedAt: Value(DateTime.now()),
+		));
+	}
+
+	Future<void> delete(int id) async {
+		final row = await (_db.select(_db.transactions)..where((t) => t.id.equals(id))).getSingle();
+		final groupId = row.transferGroupId;
+		await (_db.delete(_db.transactions)
+					..where((t) => groupId == null ? t.id.equals(id) : t.transferGroupId.equals(groupId)))
+				.go();
+	}
+
+	Future<void> createTransfer({
+		required int fromAccountId,
+		required int toAccountId,
+		required String fromName,
+		required String toName,
+		required int amount,
+	}) {
+		final groupId = const Uuid().v4();
+		final now = DateTime.now();
+		return _db.transaction(() async {
+			await _db.into(_db.transactions).insert(
+						TransactionsCompanion.insert(
+							description: 'Transferência para $toName',
+							amount: amount,
+							type: TransactionType.expense,
+							scope: Scope.personal,
+							accountId: Value(fromAccountId),
+							status: const Value('settled'),
+							settledAt: Value(now),
+							transferGroupId: Value(groupId),
+						),
+					);
+			await _db.into(_db.transactions).insert(
+						TransactionsCompanion.insert(
+							description: 'Transferência de $fromName',
+							amount: amount,
+							type: TransactionType.income,
+							scope: Scope.personal,
+							accountId: Value(toAccountId),
+							status: const Value('settled'),
+							settledAt: Value(now),
+							transferGroupId: Value(groupId),
+						),
+					);
+		});
 	}
 
 	Future<int> countByAccount(int accountId) async {
@@ -80,15 +133,6 @@ class TransactionsRepository {
 					..where((t) => t.accountId.equals(accountId)))
 				.get();
 		return rows.length;
-	}
-
-	Future<void> cancel(int id) {
-		return (_db.update(_db.transactions)..where((t) => t.id.equals(id))).write(
-			TransactionsCompanion(
-				status: const Value('canceled'),
-				updatedAt: Value(DateTime.now()),
-			),
-		);
 	}
 
 	Stream<List<FinancialTransaction>> watchAll() {

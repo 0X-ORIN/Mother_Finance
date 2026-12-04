@@ -89,6 +89,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 			appBar: AppBar(
 				title: const Text('Lançamentos'),
 				actions: [
+          IconButton(
+						tooltip: 'Nova transferência',
+						icon: const Icon(Icons.swap_horiz),
+						onPressed: () => _showTransferForm(context),
+					),
 					IconButton(
 						tooltip: 'Nomes prontos (categorias)',
 						icon: const Icon(Icons.label_outline),
@@ -176,12 +181,17 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 								final t = visible[i];
 								final canceled = t.status == 'canceled';
 								final isIncome = t.type == TransactionType.income;
-								final sign = isIncome ? '+' : '-';
+                final isTransfer = t.transferGroupId != null;
+								final sign = isTransfer ? '⇄' : (isIncome ? '+' : '-');
 								final color = canceled
 									? Colors.grey
-									: (isIncome ? incomeColor : expenseColor);
+									: (isTransfer
+										? Colors.blueGrey
+										: (isIncome ? incomeColor : expenseColor));
 								return ListTile(
-									onTap: () => _showFormDialog(context, existing: t),
+                  onTap: () => isTransfer
+										? _showTransferDialog(context, t)
+										: _showFormDialog(context, existing: t),
 									title: Text(
 										t.description,
 										style: TextStyle(
@@ -218,6 +228,126 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 					},
 				);
 			},
+		);
+	}
+
+  Future<void> _showTransferForm(BuildContext context) async {
+		final amountController = TextEditingController();
+		FinancialAccount? from;
+		FinancialAccount? to;
+
+		await showDialog<void>(
+			context: context,
+			builder: (context) => StatefulBuilder(
+				builder: (context, setState) {
+					final canSave = from != null && to != null && from!.id != to!.id;
+					return AlertDialog(
+						title: const Text('Nova transferência'),
+						content: SizedBox(
+							width: 400,
+							child: StreamBuilder<List<FinancialAccount>>(
+								stream: accountsRepository.watchAll(),
+								builder: (context, snapshot) {
+									final accounts = (snapshot.data ?? <FinancialAccount>[])
+										.where((a) => a.isActive)
+										.toList();
+									return Column(
+										mainAxisSize: MainAxisSize.min,
+										crossAxisAlignment: CrossAxisAlignment.start,
+										children: [
+											const Text('De'),
+											AccountPicker(
+												accounts: accounts,
+												selectedId: from?.id,
+												placeholder: 'Conta de origem',
+												onSelected: (a) => setState(() => from = a),
+												onToggleFavorite: accountsRepository.toggleFavorite,
+											),
+											const SizedBox(height: 12),
+											const Text('Para'),
+											AccountPicker(
+												accounts: accounts,
+												selectedId: to?.id,
+												placeholder: 'Conta de destino',
+												onSelected: (a) => setState(() => to = a),
+												onToggleFavorite: accountsRepository.toggleFavorite,
+											),
+											TextField(
+												controller: amountController,
+												decoration: const InputDecoration(labelText: 'Valor (ex: 20,00)'),
+											),
+										],
+									);
+								},
+							),
+						),
+						actions: [
+							TextButton(
+								onPressed: () => Navigator.pop(context),
+								child: const Text('Voltar'),
+							),
+							FilledButton(
+								onPressed: !canSave
+									? null
+									: () async {
+										final cents = parseCents(amountController.text);
+										if (cents == null || cents <= 0) return;
+										await repository.createTransfer(
+											fromAccountId: from!.id,
+											toAccountId: to!.id,
+											fromName: from!.name,
+											toName: to!.name,
+											amount: cents,
+										);
+										if (context.mounted) Navigator.pop(context);
+									},
+								child: const Text('Transferir'),
+							),
+						],
+					);
+				},
+			),
+		);
+	}
+
+	Future<void> _showTransferDialog(BuildContext context, FinancialTransaction t) async {
+		final isCanceled = t.status == 'canceled';
+		await showDialog<void>(
+			context: context,
+			builder: (context) => AlertDialog(
+				title: const Text('Transferência'),
+				content: Text(
+					'${t.description}\n${formatCents(t.amount)}\n\nAs duas pontas da transferência são alteradas juntas.',
+				),
+				actions: [
+					TextButton(
+						onPressed: () async {
+							final ok = await confirmDialog(
+								context,
+								title: 'Excluir definitivamente?',
+								message:
+									'A transferência (as duas pontas) será apagada de vez e os saldos serão recalculados. Não dá para desfazer.',
+							);
+							if (!ok || !context.mounted) return;
+							await repository.delete(t.id);
+							if (context.mounted) Navigator.pop(context);
+						},
+						child: const Text('Excluir'),
+					),
+					if (!isCanceled)
+						TextButton(
+							onPressed: () async {
+								await repository.cancel(t.id);
+								if (context.mounted) Navigator.pop(context);
+							},
+							child: const Text('Cancelar transferência'),
+						),
+					TextButton(
+						onPressed: () => Navigator.pop(context),
+						child: const Text('Fechar'),
+					),
+				],
+			),
 		);
 	}
 

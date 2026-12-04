@@ -9,12 +9,14 @@ class AccountPicker extends StatelessWidget {
 		required this.selectedId,
 		required this.onSelected,
 		required this.onToggleFavorite,
+    this.placeholder = 'Escolher banco / conta',
 	});
-
+  
 	final List<FinancialAccount> accounts;
 	final int? selectedId;
 	final ValueChanged<FinancialAccount> onSelected;
 	final ValueChanged<FinancialAccount> onToggleFavorite;
+  final String placeholder;
 
 	@override
 	Widget build(BuildContext context) {
@@ -37,7 +39,7 @@ class AccountPicker extends StatelessWidget {
 			],
 			builder: (context, controller, child) => OutlinedButton(
 				onPressed: () => controller.isOpen ? controller.close() : controller.open(),
-				child: Text(selected?.name ?? 'Escolher banco / conta'),
+        child: Text(selected?.name ?? placeholder),
 			),
 		);
 	}

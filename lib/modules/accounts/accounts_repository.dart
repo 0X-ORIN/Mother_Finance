@@ -31,6 +31,15 @@ class AccountsRepository {
 
 	Future<void> deletePermanently(FinancialAccount account) {
 		return _db.transaction(() async {
+			final transfers = await (_db.select(_db.transactions)
+						..where((t) => t.accountId.equals(account.id) & t.transferGroupId.isNotNull()))
+					.get();
+			final groupIds = transfers.map((t) => t.transferGroupId!).toSet();
+			if (groupIds.isNotEmpty) {
+				await (_db.delete(_db.transactions)
+							..where((t) => t.transferGroupId.isIn(groupIds)))
+						.go();
+			}
 			await (_db.delete(_db.transactions)
 						..where((t) => t.accountId.equals(account.id)))
 					.go();
