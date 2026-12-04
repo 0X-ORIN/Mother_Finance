@@ -2,10 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/database/tables.dart';
+import '../../../shared/utilities/colors.dart';
 import '../../../shared/utilities/money.dart';
 import '../../../shared/widgets/account_picker.dart';
 import '../../accounts/accounts_repository.dart';
 import '../repositories/transactions_repository.dart';
+import '../../../shared/widgets/confirm_dialog.dart';
 
 class TransactionsScreen extends StatelessWidget {
 	const TransactionsScreen({
@@ -38,12 +40,34 @@ class TransactionsScreen extends StatelessWidget {
 								itemCount: items.length,
 								itemBuilder: (context, i) {
 									final t = items[i];
+									final canceled = t.status == 'canceled';
 									final sign = t.type == TransactionType.income ? '+' : '-';
-									final status = t.status == 'settled' ? 'realizada' : 'pendente';
+									final status = switch (t.status) {
+										'settled' => 'realizada',
+										'canceled' => 'cancelada',
+										_ => 'pendente',
+									};
+									final color = canceled
+										? Colors.grey
+										: (t.type == TransactionType.income ? incomeColor : expenseColor);
 									return ListTile(
-										title: Text(t.description),
+										onTap: () => _showFormDialog(context, existing: t),
+										title: Text(
+											t.description,
+											style: TextStyle(
+												color: canceled ? Colors.grey : null,
+												decoration: canceled ? TextDecoration.lineThrough : null,
+											),
+										),
 										subtitle: Text('${names[t.accountId] ?? '?'} · $status'),
-										trailing: Text('$sign ${formatCents(t.amount)}'),
+										trailing: Text(
+											'$sign ${formatCents(t.amount)}',
+											style: TextStyle(
+												fontWeight: FontWeight.bold,
+												color: color,
+												decoration: canceled ? TextDecoration.lineThrough : null,
+											),
+										),
 									);
 								},
 							);
@@ -52,25 +76,31 @@ class TransactionsScreen extends StatelessWidget {
 				},
 			),
 			floatingActionButton: FloatingActionButton(
-				onPressed: () => _showAddDialog(context),
+				onPressed: () => _showFormDialog(context),
 				child: const Icon(Icons.add),
 			),
 		);
 	}
 
-	Future<void> _showAddDialog(BuildContext context) async {
-		final descController = TextEditingController();
-		final amountController = TextEditingController();
-		var type = TransactionType.expense;
-		var scope = Scope.personal;
-		var settled = true;
-		int? accountId;
+	Future<void> _showFormDialog(
+		BuildContext context, {
+		FinancialTransaction? existing,
+	}) async {
+		final descController = TextEditingController(text: existing?.description ?? '');
+		final amountController = TextEditingController(
+			text: existing == null ? '' : formatCents(existing.amount).replaceAll('R\$ ', ''),
+		);
+		var type = existing?.type ?? TransactionType.expense;
+		var scope = existing?.scope ?? Scope.personal;
+		var settled = existing == null ? true : existing.status == 'settled';
+		int? accountId = existing?.accountId;
+    final isCanceled = existing?.status == 'canceled';
 
 		await showDialog<void>(
 			context: context,
 			builder: (context) => StatefulBuilder(
 				builder: (context, setState) => AlertDialog(
-					title: const Text('Nova movimentação'),
+					title: Text(existing == null ? 'Nova movimentação' : 'Editar movimentação'),
 					content: SizedBox(
 						width: 400,
 						child: Column(
@@ -108,7 +138,9 @@ class TransactionsScreen extends StatelessWidget {
 								StreamBuilder<List<FinancialAccount>>(
 									stream: accountsRepository.watchAll(),
 									builder: (context, snapshot) => AccountPicker(
-										accounts: snapshot.data ?? [],
+										accounts: (snapshot.data ?? <FinancialAccount>[])
+											.where((a) => a.isActive)
+											.toList(),
 										selectedId: accountId,
 										onSelected: (a) => setState(() => accountId = a.id),
 										onToggleFavorite: accountsRepository.toggleFavorite,
@@ -123,29 +155,65 @@ class TransactionsScreen extends StatelessWidget {
 						),
 					),
 					actions: [
+						if (existing != null)
+							TextButton(
+								onPressed: () async {
+									final ok = await confirmDialog(
+										context,
+										title: 'Excluir definitivamente?',
+										message:
+											'A movimentação "${existing.description}" será apagada de vez e os saldos serão recalculados. Não dá para desfazer.',
+									);
+									if (!ok || !context.mounted) return;
+									await repository.delete(existing.id);
+									if (context.mounted) Navigator.pop(context);
+								},
+								child: const Text('Excluir'),
+							),
+						if (existing != null && !isCanceled)
+							TextButton(
+								onPressed: () async {
+									await repository.cancel(existing.id);
+									if (context.mounted) Navigator.pop(context);
+								},
+								child: const Text('Cancelar movimentação'),
+							),
 						TextButton(
 							onPressed: () => Navigator.pop(context),
-							child: const Text('Cancelar'),
+							child: const Text('Fechar'),
 						),
-						FilledButton(
-							onPressed: () async {
-								final description = descController.text.trim();
-								final cents = parseCents(amountController.text);
-								if (description.isEmpty || cents == null || cents <= 0 || accountId == null) {
-									return;
-								}
-								await repository.create(
-									description: description,
-									amount: cents,
-									type: type,
-									scope: scope,
-									accountId: accountId!,
-									settled: settled,
-								);
-								if (context.mounted) Navigator.pop(context);
-							},
-							child: const Text('Salvar'),
-						),
+						if (!isCanceled)
+							FilledButton(
+								onPressed: () async {
+									final description = descController.text.trim();
+									final cents = parseCents(amountController.text);
+									if (description.isEmpty || cents == null || cents <= 0 || accountId == null) {
+										return;
+									}
+									if (existing == null) {
+										await repository.create(
+											description: description,
+											amount: cents,
+											type: type,
+											scope: scope,
+											accountId: accountId!,
+											settled: settled,
+										);
+									} else {
+										await repository.update(
+											existing.id,
+											description: description,
+											amount: cents,
+											type: type,
+											scope: scope,
+											accountId: accountId!,
+											settledAt: settled ? (existing.settledAt ?? DateTime.now()) : null,
+										);
+									}
+									if (context.mounted) Navigator.pop(context);
+								},
+								child: const Text('Salvar'),
+							),
 					],
 				),
 			),

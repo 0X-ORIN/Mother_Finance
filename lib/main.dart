@@ -5,6 +5,7 @@ import 'modules/accounts/accounts_repository.dart';
 import 'modules/accounts/accounts_screen.dart';
 import 'modules/finance/repositories/transactions_repository.dart';
 import 'modules/finance/screens/transactions_screen.dart';
+import 'modules/finance/screens/dashboard_screen.dart';
 
 final database = AppDatabase();
 final accountsRepository = AccountsRepository(database);
@@ -44,8 +45,15 @@ class _HomeShellState extends State<HomeShell> {
 		return Scaffold(
 			body: IndexedStack(
 				index: _index,
-				children: [
-					AccountsScreen(repository: accountsRepository),
+								children: [
+					DashboardScreen(
+						accountsRepository: accountsRepository,
+						transactionsRepository: transactionsRepository,
+					),
+					AccountsScreen(
+						repository: accountsRepository,
+						transactionsRepository: transactionsRepository,
+					),
 					TransactionsScreen(
 						repository: transactionsRepository,
 						accountsRepository: accountsRepository,
@@ -56,6 +64,7 @@ class _HomeShellState extends State<HomeShell> {
 				selectedIndex: _index,
 				onDestinationSelected: (i) => setState(() => _index = i),
 				destinations: const [
+					NavigationDestination(icon: Icon(Icons.dashboard), label: 'Resumo'),
 					NavigationDestination(icon: Icon(Icons.account_balance), label: 'Contas'),
 					NavigationDestination(icon: Icon(Icons.swap_vert), label: 'Movimentações'),
 				],
