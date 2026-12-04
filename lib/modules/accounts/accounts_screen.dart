@@ -86,48 +86,6 @@ class AccountsScreen extends StatelessWidget {
 		);
 	}
 
-  Future<void> _showArchivedDialog(BuildContext context) {
-		return showDialog<void>(
-			context: context,
-			builder: (context) => AlertDialog(
-				title: const Text('Contas arquivadas'),
-				content: SizedBox(
-					width: 400,
-					child: StreamBuilder<List<FinancialAccount>>(
-						stream: repository.watchAll(),
-						builder: (context, snapshot) {
-							final archived = (snapshot.data ?? <FinancialAccount>[])
-								.where((a) => !a.isActive)
-								.toList();
-							if (archived.isEmpty) {
-								return const Text('Nenhuma conta arquivada.');
-							}
-							return ListView(
-								shrinkWrap: true,
-								children: [
-									for (final a in archived)
-										ListTile(
-											title: Text(a.name),
-											trailing: TextButton(
-												onPressed: () => repository.restore(a),
-												child: const Text('Restaurar'),
-											),
-										),
-								],
-							);
-						},
-					),
-				),
-				actions: [
-					TextButton(
-						onPressed: () => Navigator.pop(context),
-						child: const Text('Fechar'),
-					),
-				],
-			),
-		);
-	}
-
 	Future<void> _showArchivedDialog(BuildContext context) {
 		return showDialog<void>(
 			context: context,
