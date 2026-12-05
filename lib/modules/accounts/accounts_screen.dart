@@ -8,6 +8,8 @@ import 'bank_catalog.dart';
 import '../finance/repositories/transactions_repository.dart';
 import '../finance/services/balance_service.dart';
 import '../../shared/widgets/confirm_dialog.dart';
+import '../../shared/utilities/colors.dart';
+import '../../shared/widgets/empty_state.dart';
 
 class AccountsScreen extends StatelessWidget {
 		const AccountsScreen({
@@ -18,8 +20,14 @@ class AccountsScreen extends StatelessWidget {
 
 	final AccountsRepository repository;
 	final TransactionsRepository transactionsRepository;
+  String _typeLabel(AccountType t) => switch (t) {
+		AccountType.bank => 'Banco',
+		AccountType.digital => 'Conta digital',
+		AccountType.cash => 'Dinheiro',
+		AccountType.wallet => 'Carteira',
+	};
 
-		@override
+	@override
 	Widget build(BuildContext context) {
 		return Scaffold(
 				appBar: AppBar(
@@ -39,27 +47,41 @@ class AccountsScreen extends StatelessWidget {
 						.where((a) => a.isActive)
 						.toList();
 					if (accounts.isEmpty) {
-						return const Center(child: Text('Nenhuma conta cadastrada'));
+						return const EmptyState(
+							icon: Icons.account_balance_outlined,
+							message: 'Nenhuma conta cadastrada.\nToque no + para começar.',
+						);
 					}
 					return StreamBuilder<List<FinancialTransaction>>(
 						stream: transactionsRepository.watchAll(),
 						builder: (context, txSnapshot) {
 							final summary = calculateSummary(accounts, txSnapshot.data ?? []);
-							return ListView.builder(
+							return ListView.separated(
+								padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
+								separatorBuilder: (_, _) => const SizedBox(height: 8),
 								itemCount: accounts.length,
 								itemBuilder: (context, i) {
 									final a = accounts[i];
 									return ListTile(
+                    tileColor: Theme.of(context).cardTheme.color,
 										leading: IconButton(
 											icon: Icon(a.isFavorite ? Icons.star : Icons.star_border),
 											onPressed: () => repository.toggleFavorite(a),
 										),
-										title: Text(a.name),
-										subtitle: Text(a.type.name),
+										title: Text(a.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+										subtitle: Text(_typeLabel(a.type)),
 										trailing: Row(
 											mainAxisSize: MainAxisSize.min,
 											children: [
-												Text(formatCents(summary.balanceByAccount[a.id] ?? 0)),
+												Text(
+													formatCents(summary.balanceByAccount[a.id] ?? 0),
+													style: TextStyle(
+														fontWeight: FontWeight.w700,
+														color: (summary.balanceByAccount[a.id] ?? 0) >= 0
+															? incomeColor
+															: expenseColor,
+													),
+												),
 												PopupMenuButton<String>(
 													onSelected: (value) {
 														if (value == 'edit') _showFormDialog(context, existing: a);
@@ -188,7 +210,7 @@ class AccountsScreen extends StatelessWidget {
 								value: type,
 								items: [
 									for (final t in AccountType.values)
-										DropdownMenuItem(value: t, child: Text(t.name)),
+                    DropdownMenuItem(value: t, child: Text(_typeLabel(t))),
 								],
 								onChanged: (v) => setState(() => type = v ?? type),
 							),

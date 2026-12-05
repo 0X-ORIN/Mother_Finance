@@ -1,25 +1,33 @@
+import 'dart:io' show File;
+
+import 'package:file_picker/file_picker.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../repositories/attachments_repository.dart';
+import 'attachments_section.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/tables.dart';
 import '../../../shared/utilities/colors.dart';
 import '../../../shared/utilities/dates.dart';
 import '../../../shared/utilities/money.dart';
 import '../../../shared/utilities/month.dart';
+import '../../../shared/utilities/scope_filter.dart';
 import '../../../shared/widgets/account_picker.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
 import '../../../shared/widgets/month_selector.dart';
+import '../../../shared/widgets/scope_selector.dart';
 import '../../accounts/accounts_repository.dart';
 import '../../categories/categories_repository.dart';
 import '../../categories/categories_screen.dart';
 import '../repositories/transactions_repository.dart';
 import '../services/balance_service.dart';
-import '../../../shared/utilities/scope_filter.dart';
-import '../../../shared/widgets/scope_selector.dart';
+import '../../../shared/widgets/empty_state.dart';
 
 enum _Filter { all, pending, overdue, settled }
+
+enum _Repeat { none, monthly, installments }
 
 class TransactionsScreen extends StatefulWidget {
 	const TransactionsScreen({
@@ -27,11 +35,13 @@ class TransactionsScreen extends StatefulWidget {
 		required this.repository,
 		required this.accountsRepository,
 		required this.categoriesRepository,
+    required this.attachmentsRepository,
 	});
 
 	final TransactionsRepository repository;
 	final AccountsRepository accountsRepository;
 	final CategoriesRepository categoriesRepository;
+  final AttachmentsRepository attachmentsRepository;
 
 	@override
 	State<TransactionsScreen> createState() => _TransactionsScreenState();
@@ -43,6 +53,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 	TransactionsRepository get repository => widget.repository;
 	AccountsRepository get accountsRepository => widget.accountsRepository;
 	CategoriesRepository get categoriesRepository => widget.categoriesRepository;
+  AttachmentsRepository get attachmentsRepository => widget.attachmentsRepository;
 
 	List<Category> _categories = [];
 	StreamSubscription<List<Category>>? _categorySub;
@@ -68,6 +79,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 		_Filter.settled => 'Realizadas',
 	};
 
+	String _titleOf(FinancialTransaction t) {
+		final n = t.installmentNumber;
+		final total = t.installmentCount;
+		return (n == null || total == null) ? t.description : '${t.description} ($n/$total)';
+	}
+
 	bool _isOverdue(FinancialTransaction t) =>
 		t.status == 'pending' && t.dueDate != null && daysUntil(t.dueDate!) < 0;
 
@@ -91,7 +108,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 			appBar: AppBar(
 				title: const Text('Lançamentos'),
 				actions: [
-          IconButton(
+					IconButton(
 						tooltip: 'Nova transferência',
 						icon: const Icon(Icons.swap_horiz),
 						onPressed: () => _showTransferForm(context),
@@ -179,16 +196,22 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 						}
 
 						if (visible.isEmpty) {
-							return const Center(child: Text('Nenhum lançamento'));
+							return const EmptyState(
+								icon: Icons.receipt_long_outlined,
+								message: 'Nenhum lançamento neste período.\nToque no + para adicionar.',
+							);
 						}
 
-						return ListView.builder(
+						return ListView.separated(
+							padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
+							separatorBuilder: (_, _) => const SizedBox(height: 8),
 							itemCount: visible.length,
 							itemBuilder: (context, i) {
 								final t = visible[i];
 								final canceled = t.status == 'canceled';
 								final isIncome = t.type == TransactionType.income;
-                final isTransfer = t.transferGroupId != null;
+								final isTransfer = t.transferGroupId != null;
+								final isMonthly = t.seriesId != null && t.installmentCount == null;
 								final sign = isTransfer ? '⇄' : (isIncome ? '+' : '-');
 								final color = canceled
 									? Colors.grey
@@ -196,18 +219,28 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 										? Colors.blueGrey
 										: (isIncome ? incomeColor : expenseColor));
 								return ListTile(
-                  onTap: () => isTransfer
+                  tileColor: Theme.of(context).cardTheme.color,
+									leading: CircleAvatar(
+										backgroundColor: color.withValues(alpha: 0.14),
+										child: Icon(
+											isTransfer
+												? Icons.swap_horiz
+												: (isIncome ? Icons.arrow_downward : Icons.arrow_upward),
+											color: color,
+										),
+									),
+									onTap: () => isTransfer
 										? _showTransferDialog(context, t)
 										: _showFormDialog(context, existing: t),
 									title: Text(
-										t.description,
+										_titleOf(t),
 										style: TextStyle(
 											color: canceled ? Colors.grey : null,
 											decoration: canceled ? TextDecoration.lineThrough : null,
 										),
 									),
 									subtitle: Text(
-										'${names[t.accountId] ?? 'Sem conta'} · ${_statusLabel(t)}',
+										'${names[t.accountId] ?? 'Sem conta'} · ${_statusLabel(t)}${isMonthly ? ' · todo mês' : ''}',
 										style: TextStyle(color: _isOverdue(t) ? expenseColor : null),
 									),
 									trailing: Row(
@@ -238,7 +271,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 		);
 	}
 
-  Future<void> _showTransferForm(BuildContext context) async {
+	Future<void> _showTransferForm(BuildContext context) async {
 		final amountController = TextEditingController();
 		FinancialAccount? from;
 		FinancialAccount? to;
@@ -423,6 +456,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 		int? accountId = existing?.accountId;
 		DateTime? dueDate = existing?.dueDate;
 		final isCanceled = existing?.status == 'canceled';
+		var repeat = _Repeat.none;
+		final timesController = TextEditingController(text: '10');
+    final pendingFiles = <PlatformFile>[];
 
 		await showDialog<void>(
 			context: context,
@@ -471,39 +507,43 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 										selected: {scope},
 										onSelectionChanged: (s) => setState(() => scope = s.first),
 									),
-									const SizedBox(height: 12),
-									StreamBuilder<List<FinancialAccount>>(
-										stream: accountsRepository.watchAll(),
-										builder: (context, snapshot) => AccountPicker(
-											accounts: (snapshot.data ?? <FinancialAccount>[])
-												.where((a) => a.isActive)
-												.toList(),
-											selectedId: accountId,
-											onSelected: (a) => setState(() => accountId = a.id),
-											onToggleFavorite: accountsRepository.toggleFavorite,
-										),
-									),
-									Align(
-										alignment: Alignment.centerLeft,
-										child: Padding(
-											padding: const EdgeInsets.only(top: 4),
-											child: Text(
-												settled
-													? 'Em qual conta o dinheiro entrou ou saiu?'
-													: 'A conta é escolhida na hora de pagar ou receber.',
-												style: Theme.of(context).textTheme.bodySmall,
+									if (repeat == _Repeat.none) ...[
+										const SizedBox(height: 12),
+										StreamBuilder<List<FinancialAccount>>(
+											stream: accountsRepository.watchAll(),
+											builder: (context, snapshot) => AccountPicker(
+												accounts: (snapshot.data ?? <FinancialAccount>[])
+													.where((a) => a.isActive)
+													.toList(),
+												selectedId: accountId,
+												onSelected: (a) => setState(() => accountId = a.id),
+												onToggleFavorite: accountsRepository.toggleFavorite,
 											),
 										),
-									),
+										Align(
+											alignment: Alignment.centerLeft,
+											child: Padding(
+												padding: const EdgeInsets.only(top: 4),
+												child: Text(
+													settled
+														? 'Em qual conta o dinheiro entrou ou saiu?'
+														: 'A conta é escolhida na hora de pagar ou receber.',
+													style: Theme.of(context).textTheme.bodySmall,
+												),
+											),
+										),
+									],
 									ListTile(
 										contentPadding: EdgeInsets.zero,
 										title: Text(
-											dueDate == null ? 'Sem vencimento' : 'Vence em ${formatDate(dueDate!)}',
+											dueDate == null
+												? 'Sem vencimento'
+												: '${repeat == _Repeat.none ? 'Vence em' : 'Primeiro vencimento:'} ${formatDate(dueDate!)}',
 										),
 										trailing: Row(
 											mainAxisSize: MainAxisSize.min,
 											children: [
-												if (dueDate != null)
+												if (dueDate != null && repeat == _Repeat.none)
 													IconButton(
 														tooltip: 'Remover vencimento',
 														icon: const Icon(Icons.clear),
@@ -525,12 +565,58 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 											],
 										),
 									),
-									SwitchListTile(
-										contentPadding: EdgeInsets.zero,
-										title: Text(type == TransactionType.income ? 'Já recebido' : 'Já pago'),
-										value: settled,
-										onChanged: (v) => setState(() => settled = v),
-									),
+									if (existing == null)
+										Padding(
+											padding: const EdgeInsets.only(top: 12),
+											child: SegmentedButton<_Repeat>(
+												segments: const [
+													ButtonSegment(value: _Repeat.none, label: Text('Única')),
+													ButtonSegment(value: _Repeat.monthly, label: Text('Todo mês')),
+													ButtonSegment(value: _Repeat.installments, label: Text('Parcelada')),
+												],
+												selected: {repeat},
+												onSelectionChanged: (s) => setState(() {
+													repeat = s.first;
+													if (repeat != _Repeat.none) {
+														settled = false;
+														accountId = null;
+														dueDate ??= DateTime.now();
+														timesController.text = '10';
+													}
+												}),
+											),
+										),
+									if (repeat == _Repeat.monthly)
+										Padding(
+											padding: const EdgeInsets.only(top: 8),
+											child: Text(
+												'Repete todo mês, no mesmo dia do vencimento, até você encerrar. A conta é escolhida na hora de pagar.',
+												style: Theme.of(context).textTheme.bodySmall,
+											),
+										)
+									else if (repeat == _Repeat.installments)
+										TextField(
+											controller: timesController,
+											decoration: const InputDecoration(
+												labelText: 'Quantas parcelas? (o valor acima é o de cada uma)',
+											),
+										)
+									else
+										SwitchListTile(
+											contentPadding: EdgeInsets.zero,
+											title: Text(type == TransactionType.income ? 'Já recebido' : 'Já pago'),
+											value: settled,
+											onChanged: (v) => setState(() => settled = v),
+										),
+                  if (repeat == _Repeat.none) ...[
+										const SizedBox(height: 8),
+										AttachmentsSection(
+											repository: attachmentsRepository,
+											transactionId: existing?.id,
+											pending: pendingFiles,
+											onPendingChanged: () => setState(() {}),
+										),
+									],
 								],
 							),
 						),
@@ -559,6 +645,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 								},
 								child: const Text('Cancelar lançamento'),
 							),
+						if (existing != null && existing.seriesId != null && existing.status == 'pending')
+							TextButton(
+								onPressed: () async {
+									final ok = await confirmDialog(
+										context,
+										title: 'Excluir esta e as próximas?',
+										message:
+											'Este lançamento e os seguintes que estão em aberto serão apagados, e a repetição é encerrada. Os já pagos ou recebidos ficam. Não dá para desfazer.',
+									);
+									if (!ok || !context.mounted) return;
+									await repository.deleteSeriesFrom(existing);
+									if (context.mounted) Navigator.pop(context);
+								},
+								child: const Text('Excluir esta e as próximas'),
+							),
 						TextButton(
 							onPressed: () => Navigator.pop(context),
 							child: const Text('Fechar'),
@@ -571,6 +672,14 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 									if (description.isEmpty || cents == null || cents <= 0) return;
 									if (settled && accountId == null) return;
 
+									final isRepeat = existing == null && repeat != _Repeat.none;
+									final times = int.tryParse(timesController.text.trim());
+									if (isRepeat &&
+											repeat == _Repeat.installments &&
+											(times == null || times < 2 || times > 120)) {
+										return;
+									}
+
 									final categoryId = _categories
 										.where(
 											(c) =>
@@ -581,8 +690,27 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 										.firstOrNull
 										?.id;
 
-									if (existing == null) {
-										await repository.create(
+									if (isRepeat && repeat == _Repeat.monthly) {
+										await repository.createRecurring(
+											description: description,
+											amount: cents,
+											type: type,
+											scope: scope,
+											firstDueDate: dueDate ?? DateTime.now(),
+										);
+									} else if (isRepeat) {
+										await repository.createSeries(
+											description: description,
+											amount: cents,
+											type: type,
+											scope: scope,
+											accountId: null,
+											categoryId: categoryId,
+											firstDueDate: dueDate ?? DateTime.now(),
+											count: times!,
+										);
+                  } else if (existing == null) {
+										final newId = await repository.create(
 											description: description,
 											amount: cents,
 											type: type,
@@ -592,6 +720,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 											settled: settled,
 											dueDate: dueDate,
 										);
+										for (final f in pendingFiles) {
+											final path = f.path;
+											if (path != null) {
+												await attachmentsRepository.add(newId, File(path), f.name);
+											}
+										}
 									} else {
 										await repository.update(
 											existing.id,

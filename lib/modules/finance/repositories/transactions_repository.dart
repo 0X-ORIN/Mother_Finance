@@ -3,11 +3,126 @@ import 'package:drift/drift.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/tables.dart';
 import 'package:uuid/uuid.dart';
+import '../../../shared/utilities/dates.dart';
 
 class TransactionsRepository {
 	TransactionsRepository(this._db);
 
 	final AppDatabase _db;
+
+	Future<void> createSeries({
+		required String description,
+		required int amount,
+		required TransactionType type,
+		required Scope scope,
+		required DateTime firstDueDate,
+		required int count,
+		int? accountId,
+		int? categoryId,
+	}) {
+		final seriesId = const Uuid().v4();
+		return _db.transaction(() async {
+			for (var i = 0; i < count; i++) {
+				await _db.into(_db.transactions).insert(
+							TransactionsCompanion.insert(
+								description: description,
+								amount: amount,
+								type: type,
+								scope: scope,
+								accountId: Value(accountId),
+								categoryId: Value(categoryId),
+								dueDate: Value(addMonthsClamped(firstDueDate, i)),
+								seriesId: Value(seriesId),
+								installmentNumber: Value(i + 1),
+								installmentCount: Value(count),
+							),
+						);
+			}
+		});
+	}
+
+	Future<void> createRecurring({
+		required String description,
+		required int amount,
+		required TransactionType type,
+		required Scope scope,
+		required DateTime firstDueDate,
+	}) async {
+		await _db.into(_db.recurringRules).insert(
+					RecurringRulesCompanion.insert(
+						id: const Uuid().v4(),
+						description: description,
+						amount: amount,
+						type: type,
+						scope: scope,
+						startDate: DateTime(firstDueDate.year, firstDueDate.month, firstDueDate.day),
+					),
+				);
+		await generateRecurring();
+	}
+
+	Future<void> generateRecurring({int monthsAhead = 12}) async {
+		final now = DateTime.now();
+		final horizon = DateTime(now.year, now.month + monthsAhead + 1, 0);
+		final rules = await (_db.select(_db.recurringRules)
+					..where((r) => r.endedAt.isNull()))
+				.get();
+		final categories = await _db.select(_db.categories).get();
+
+		await _db.transaction(() async {
+			for (final rule in rules) {
+				final categoryId = categories
+					.where(
+						(c) =>
+							c.type == rule.type &&
+							(c.scope == null || c.scope == rule.scope) &&
+							c.name.toLowerCase() == rule.description.toLowerCase(),
+					)
+					.firstOrNull
+					?.id;
+
+				var i = rule.generatedCount;
+				while (i < 600 && !addMonthsClamped(rule.startDate, i).isAfter(horizon)) {
+					await _db.into(_db.transactions).insert(
+								TransactionsCompanion.insert(
+									description: rule.description,
+									amount: rule.amount,
+									type: rule.type,
+									scope: rule.scope,
+									categoryId: Value(categoryId),
+									dueDate: Value(addMonthsClamped(rule.startDate, i)),
+									seriesId: Value(rule.id),
+									installmentNumber: Value(i + 1),
+								),
+							);
+					i++;
+				}
+				if (i != rule.generatedCount) {
+					await (_db.update(_db.recurringRules)..where((r) => r.id.equals(rule.id)))
+							.write(RecurringRulesCompanion(generatedCount: Value(i)));
+				}
+			}
+		});
+	}
+
+	Future<void> deleteSeriesFrom(FinancialTransaction t) async {
+		final seriesId = t.seriesId;
+		final from = t.installmentNumber;
+		if (seriesId == null || from == null) {
+			await delete(t.id);
+			return;
+		}
+		await _db.transaction(() async {
+			await (_db.delete(_db.transactions)
+						..where((x) =>
+							x.seriesId.equals(seriesId) &
+							x.installmentNumber.isBiggerOrEqualValue(from) &
+							x.status.equals('pending')))
+					.go();
+			await (_db.update(_db.recurringRules)..where((r) => r.id.equals(seriesId)))
+					.write(RecurringRulesCompanion(endedAt: Value(DateTime.now())));
+		});
+	}
 
   Future<int> create({
 		required String description,

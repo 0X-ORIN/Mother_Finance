@@ -97,3 +97,32 @@ DashboardSummary calculateSummary(
 		balanceByAccount: balances,
 	);
 }
+
+class CategoryTotal {
+	const CategoryTotal(this.name, this.cents);
+
+	final String name;
+	final int cents;
+}
+
+List<CategoryTotal> expensesByCategory(
+	List<FinancialTransaction> transactions,
+	Map<int, String> categoryNames, {
+	required DateTime month,
+	Scope? scope,
+}) {
+	final totals = <String, int>{};
+	for (final t in transactions) {
+		if (t.status != 'settled' ||
+				t.type != TransactionType.expense ||
+				t.transferGroupId != null) {
+			continue;
+		}
+		if (!isSameMonth(referenceDate(t), month)) continue;
+		if (scope != null && t.scope != scope) continue;
+		final name = categoryNames[t.categoryId] ?? 'Sem categoria';
+		totals[name] = (totals[name] ?? 0) + t.amount;
+	}
+	return [for (final e in totals.entries) CategoryTotal(e.key, e.value)]
+		..sort((a, b) => b.cents.compareTo(a.cents));
+}

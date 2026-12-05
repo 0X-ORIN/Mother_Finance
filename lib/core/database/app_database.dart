@@ -5,12 +5,12 @@ import 'tables.dart';
 
 part 'app_database.g.dart';
 
-@DriftDatabase(tables: [FinancialAccounts, Categories, Transactions])
+@DriftDatabase(tables: [FinancialAccounts, Categories, Transactions, RecurringRules, Attachments, AppUsers])
 class AppDatabase extends _$AppDatabase {
 	AppDatabase() : super(driftDatabase(name: 'mother_finance'));
 
 	@override
-  int get schemaVersion => 4;
+  int get schemaVersion => 8;
 
 	@override
 	MigrationStrategy get migration => MigrationStrategy(
@@ -27,6 +27,20 @@ class AppDatabase extends _$AppDatabase {
 			}
 			if (from < 4) {
 				await m.alterTable(TableMigration(transactions));
+			}
+      if (from < 5) {
+				await m.addColumn(transactions, transactions.seriesId);
+				await m.addColumn(transactions, transactions.installmentNumber);
+				await m.addColumn(transactions, transactions.installmentCount);
+			}
+      if (from < 6) {
+				await m.createTable(recurringRules);
+			}
+      if (from < 7) {
+				await m.createTable(attachments);
+			}
+      if (from < 8) {
+				await m.createTable(appUsers);
 			}
 		},
 		beforeOpen: (details) async {
